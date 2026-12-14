@@ -1,0 +1,33 @@
+# --- secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+
+# --- personal training and health data: never commit ---
+*.fit
+*.FIT
+sub3-training*.json
+exports/
+data/private/
+
+# --- dependencies / build output ---
+node_modules/
+.pnp
+.pnp.*
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# --- tooling ---
+.vercel/
+supabase/.temp/
+supabase/.branches/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
