@@ -79,7 +79,9 @@ Use meaningful charts and scientifically reasonable metrics. Do not invent readi
 - Do not automatically increase load after a successful workout.
 - Account for missing or unreliable data.
 - Explain the reasoning behind every recommendation.
-- Never modify the calendar without athlete approval (enforced in the database: an AI-proposed workout cannot be completed without `approved_at`).
+- Never modify the calendar without athlete approval.
+
+**[Amended 2026-12-14, ChatGPT review → Claude]** Coaching inputs, history windows, recovery metrics, planned-vs-actual rules, periodisation defaults, safeguards and approval rules are defined in **COACHING_SPEC.md**, the shared reference for Claude and ChatGPT. Unapproved suggestions from any coach are stored as **proposals**, separate from the confirmed calendar, and only reach it through explicit approval. The database enforces this.
 - Recommend professional medical assessment where appropriate.
 
 ## 7. Garmin and Strava integration
@@ -88,7 +90,7 @@ Use official APIs only. Do not scrape Garmin Connect. Never request or store the
 
 Provide: connection status, last successful sync, manual sync, scheduled sync, error handling, duplicate detection, disconnect.
 
-**[Amended 2026-12-14, Claude] — Garmin findings.** Garmin now issues a Personal API key to individual athletes from Garmin Connect account settings, reportedly with no application step. It is pull-only and provides activity summaries (JSON), full FIT files and health summaries (JSON). Reported limitation: Garmin's calculated VO2 max, recovery time and performance condition are missing from API-delivered FIT files. **Still to confirm before Phase 3 code:** rate limits, history depth, whether sleep / HRV / resting HR are included, and terms on AI processing.
+**[Amended 2026-12-14, Claude; Phase 0 move per ChatGPT review] — Garmin.** Garmin issues a Personal API key to individual users from Garmin Connect Web. Server code exchanges it for a 24-hour access token. Garmin's public pages do not list endpoints, history depth, rate limits or any position on AI processing. **Verification of access, endpoints, history, recovery metrics and permitted AI processing is Phase 0 (TASKS 0.5, recorded in docs/GARMIN_VERIFICATION.md). Sync implementation stays in Phase 3.** Until verification permits it, Garmin and FIT-import data are blocked from every AI flow by `data_source_policies`.
 
 **[Amended 2026-12-14, Claude] — Strava decision.** The Strava API policy forbids using Strava data, "in any form (including original, derivative, aggregated …)", with AI applications, including "ingestion into a context window" (§5.3), and forbids storing Strava data or anything derived from it in a persistent index (§5.5). The only exception is the official Strava MCP for subscribers' personal use (§3.5). **Decision: Strava data is not ingested into this app in Phases 1–4.** Garmin is the activity source. Revisit only with a written reading of the policy.
 
@@ -102,7 +104,9 @@ The HTML prototype (`prototype/`) is a design and functionality reference. Keep 
 
 ## 9. Database requirements
 
-Tables: profiles, goals, goal milestones, training blocks, planned workouts, activities, activity splits, strength sets, recovery logs, personal records, check-ins, coach reports, integration connections, integration secrets.
+Tables: profiles, data source policies, goals, goal milestones, training blocks, workout proposals, planned workouts, activities, activity splits, strength sets, recovery logs, personal records, check-ins, coach reports, integration connections, integration secrets. Plus four `ai_eligible_*` views.
+
+**[Amended 2026-12-14, ChatGPT review → Claude]** Every link between user-owned tables enforces same-user ownership with composite foreign keys (activity → plan, plan → block, block → goal, and all others). Covered by `supabase/tests/security_checks.sql`.
 
 Unique identifiers, timestamps, user ownership and source metadata on every table. Durations in seconds, distances in metres, weights in kilograms internally; user-friendly units on screen. Default timezone Asia/Singapore.
 
@@ -115,16 +119,18 @@ Schema: `supabase/migrations/0001_initial_schema.sql`.
 - Environment variables for configuration. No secrets or personal health data in GitHub.
 - Data export and deletion.
 - Explicit consent before external AI processing; minimise what is sent; no GPS routes or unnecessary location data in AI requests.
-- Enforce data-source restrictions **before** constructing AI prompts.
+- Enforce data-source restrictions **before** constructing AI prompts **and before generating any report or export intended for an AI**, including reports the athlete copies into ChatGPT by hand. Both read only from the `ai_eligible_*` views; the database rejects an AI export without consent or listing a blocked source. **[Amended 2026-12-14, ChatGPT review → Claude]**
+- A user's own full data export (Settings → download my data) is not an AI flow and contains everything.
 - Validate all input. Handle API failures gracefully.
 
 **[Amended 2026-12-14, Claude]** The repository must be private. Public sign-ups are disabled once the athlete's account exists (single-user app).
 
 ## 11. Implementation phases
 
+0. Pre-work: protect credentials, export prototype data, private repo, **Garmin access and permission verification**.
 1. Foundation: Next.js app, three-page navigation, responsive design, auth, database, manual logging, calendar.
-2. Progress: charts, PRs and goals, recovery check-ins, FIT file import.
-3. Garmin: confirm API access and terms, secure sync, recovery data, duplicate detection, sync status.
+2. Progress and manual coaching: charts, PRs and goals, recovery check-ins, **Generate Coaching Report** (copyable text + JSON for ChatGPT, permitted data only), paste-in proposals with approval, FIT file import.
+3. Garmin: secure sync, recovery data, duplicate detection, sync status (only after Phase 0 verification).
 4. Coach: rule-based safeguards, AI coaching on permitted data, daily and weekly reviews, approval flow.
 5. Hardening: testing, mobile usability, security and permission tests, production deploy.
 
@@ -133,7 +139,9 @@ Step-by-step tasks: `TASKS.md`.
 ## 12. Development workflow
 
 - Do not implement everything at once. One step, one check, one commit.
-- README.md, PROJECT_SPEC.md, CHANGELOG.md and TASKS.md are the shared memory between Claude and ChatGPT.
+- README.md, PROJECT_SPEC.md, COACHING_SPEC.md, CHANGELOG.md and TASKS.md are the shared memory between Claude and ChatGPT.
+- Gareth is a beginner on Windows: one step at a time, each explained, each confirmed working before the next.
+- Credentials (API keys, passwords, tokens) are never pasted into chats, issues or commits.
 - Do not claim an integration or feature works until it has been implemented and tested.
 - Priority: reliable, secure, genuinely useful — not visually impressive and non-functional.
 
@@ -146,3 +154,8 @@ Step-by-step tasks: `TASKS.md`.
 | 2026-12-14 | Claude | §7 | Garmin Personal API findings; Strava not ingested |
 | 2026-12-14 | Claude | §9 | Added goal milestones, check-ins, integration secrets tables |
 | 2026-12-14 | Claude | §10 | Private repo; sign-ups closed |
+| 2026-12-14 | ChatGPT → Claude | §9 | Same-user ownership on every link + security tests |
+| 2026-12-14 | ChatGPT → Claude | §6 | COACHING_SPEC.md created; proposals separate from calendar until approved |
+| 2026-12-14 | ChatGPT → Claude | §7, §11 | Garmin verification moved to Phase 0; implementation stays Phase 3 |
+| 2026-12-14 | ChatGPT → Claude | §11 | Generate Coaching Report added to Phase 2 |
+| 2026-12-14 | ChatGPT → Claude | §10 | Provider restrictions apply to AI-bound exports, not only prompts |

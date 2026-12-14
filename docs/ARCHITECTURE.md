@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 2026-12-14 · Owner: Claude (lead engineer) · Status: **proposal, nothing built yet**
+Last updated: 2026-12-14 (rev 2, after ChatGPT review) · Owner: Claude (lead engineer) · Status: **proposal, nothing built yet**
 
 ## 1. Prototype review (`prototype/project-sub3-v2.html`)
 
@@ -17,7 +17,7 @@ It is a design and behaviour reference only. Nothing in it syncs, has an account
 | Week strip with per-day activity counts | `components/calendar/WeekStrip.tsx` |
 | Recovery check-in fields (sleep, fatigue, soreness, pain, stress, optional HRV and resting HR) | `recovery_logs` table + `components/coach/RecoveryForm.tsx` |
 | Rule-based coach wording: pain → review, poor sleep/high fatigue → recover, otherwise "no major flags in reported inputs" | `lib/coach/rules.ts` (Phase 4). The wording is good: it never claims readiness. Keep it. |
-| "Propose → athlete approves → added to calendar" flow | `planned_workouts.source = 'ai_proposed'` + `approved_at` |
+| "Propose → athlete approves → added to calendar" flow | Separate `workout_proposals` table + `approve_workout_proposal()` |
 | JSON export | Kept as a data-export feature, and used once as the **migration path** for prototype data |
 | HTML escaping of user text | React escapes by default; no `dangerouslySetInnerHTML` anywhere |
 
@@ -64,7 +64,9 @@ project_sub3/
 ├── supabase/migrations/             numbered SQL files; 0001 is the initial schema
 ├── prototype/project-sub3-v2.html   reference only, never deployed
 ├── docs/ARCHITECTURE.md             this file
-├── PROJECT_SPEC.md · README.md · TASKS.md · CHANGELOG.md
+├── docs/GARMIN_VERIFICATION.md       Phase 0 evidence for Garmin access and AI permissions
+├── supabase/tests/security_checks.sql   28 self-checking database security tests
+├── PROJECT_SPEC.md · COACHING_SPEC.md · README.md · TASKS.md · CHANGELOG.md
 └── .env.example                     names of required variables, never values
 ```
 
@@ -72,48 +74,66 @@ Writes go through **Server Actions**, not API routes: the form posts to a server
 
 ## 3. Database
 
-See `supabase/migrations/0001_initial_schema.sql`. 14 tables:
+See `supabase/migrations/0001_initial_schema.sql` (revision 2). 16 tables and 4 views:
 
-`profiles` · `goals` · `goal_milestones` · `training_blocks` · `planned_workouts` · `activities` · `activity_splits` · `strength_sets` · `recovery_logs` · `personal_records` · `check_ins` · `coach_reports` · `integration_connections` · `integration_secrets`
+`profiles` · `data_source_policies` · `goals` · `goal_milestones` · `training_blocks` · `workout_proposals` · `planned_workouts` · `activities` · `activity_splits` · `strength_sets` · `recovery_logs` · `personal_records` · `check_ins` · `coach_reports` · `integration_connections` · `integration_secrets`
+Views: `ai_eligible_activities` · `ai_eligible_activity_splits` · `ai_eligible_strength_sets` · `ai_eligible_recovery_logs`
 
 Design decisions:
 
 - **Units:** seconds, metres, kilograms in every column. The column name carries the unit (`moving_time_s`, `distance_m`, `weight_kg`).
-- **Ownership:** every table has `user_id` and row-level security. Child rows (splits, sets, milestones) use a composite foreign key so they cannot attach to another user's parent row, even with a guessed ID.
-- **Provenance:** `source` on activities, plans and recovery logs. `coach_reports.input_sources` records exactly which sources fed each AI prompt, so Strava data can be shown to be absent.
-- **Duplicates:** a unique index on `(user_id, source, external_id)` blocks importing the same provider activity twice. Cross-source duplicates (a manual entry and a Garmin import of the same run) need a matching rule and are a Phase 3 task.
-- **AI approval:** a database constraint stops an AI-proposed workout being marked completed without `approved_at`.
-- **Tokens:** OAuth tokens live in `integration_secrets`, which has RLS switched on and no policies, so no signed-in user can read them. Only server code holding the secret key can.
-- **Sports and statuses** are text with CHECK constraints, not Postgres enums: adding "hiking" later is one migration line.
-- **Deletion:** deleting the auth user cascades through every table (this is the "delete my data" feature).
+- **Ownership on every link.** Every table has `user_id` and row-level security. Every reference between two user-owned tables is a composite foreign key `(id, user_id)`, so the database itself refuses a link to another user's row, even with a guessed ID. This covers activity → planned workout, planned workout → training block, training block → goal, planned workout → proposal, split/set → activity, milestone → goal, record → activity, report → activity. Optional links use `ON DELETE SET NULL (column)`, so deleting a plan unlinks its activity without deleting it.
+- **Proposals are not plans.** AI and coach suggestions live in `workout_proposals`, never in `planned_workouts`. `approve_workout_proposal(id, edits)` is the only supported way onto the calendar: one transaction marks the proposal approved and creates the plan. Two database guards back this up. An `ai_proposed` plan must have `approved_at`. A trigger rejects any plan pointing at a proposal that isn't approved. Every proposal must carry a non-empty `rationale`.
+- **AI data gate (applies to prompts AND exports).** `data_source_policies` lists each source and whether AI processing is allowed. Currently allowed: `manual`. Blocked: `garmin` and `fit_import` until TASKS 0.5, and `strava` permanently. The `ai_eligible_*` views only return rows from allowed sources. They are `security_invoker`, so RLS still applies (a normal view would bypass RLS). Both the Phase 2 coaching-report export and the Phase 4 prompt builder must read only from these views. Two restrictive policies on `coach_reports` reject an `ai_export` without consent, and any report whose `input_sources` lists a blocked source. Signed-in users can read the policy table but not change it.
+- **Provenance:** `source` on activities, plans, proposals (`proposed_by`) and recovery logs. `coach_reports.input_sources` records exactly what fed each report or export.
+- **Duplicates:** a unique index on `(user_id, source, external_id)` blocks importing the same provider activity twice. Cross-source duplicates (manual + Garmin for the same run) need a matching rule: Phase 3.
+- **Secrets:** the Garmin Personal API key is a single-user server secret in the environment, never in the database or browser. `integration_secrets` holds only short-lived access tokens, behind RLS with no policies, so no signed-in user can read it.
+- **Sports and statuses** are text with CHECK constraints, not enums: adding "hiking" later is one migration line.
+- **Deletion:** deleting the auth user cascades through every table.
 
 ### Tested
 
-Applied to PostgreSQL 16 locally with a stand-in for Supabase's `auth` schema, then checked:
+`supabase/tests/security_checks.sql` is a self-checking script: it creates two throwaway users, tries to break each rule, and deletes them afterwards. Run on PostgreSQL 16 locally with a stand-in for Supabase's `auth` schema and default grants: **28 of 28 pass, and it passes again on a second run**.
 
-1. A new auth user gets a profile row automatically ✅
-2. Importing the same Garmin activity twice is rejected ✅
-3. User B reads 0 of user A's activities ✅
-4. User B cannot insert a row owned by user A ✅
-5. User B cannot attach a split to user A's activity ✅
-6. A user can attach a split to their own activity ✅
-7. A signed-in user reads 0 rows of integration tokens ✅
-8. RPE 11 is rejected ✅
-9. An unapproved AI-proposed workout cannot be marked completed ✅
-10. Deleting the user removes their activities, splits and tokens ✅
+| # | Check |
+|---|---|
+| 1 | New users get a profile automatically |
+| 2–3 | User B cannot read A's rows or create rows owned by A |
+| 4 | Same Garmin activity cannot be imported twice |
+| 5–9 | B cannot link a split, an activity, a plan, a block or a record to A's parent rows |
+| 10 | A *can* link his own activity to his own plan |
+| 11–16 | Pending proposals stay off the calendar; unapproved AI entries rejected; B cannot approve A's proposal; approval with edits creates exactly one plan |
+| 17 | Signed-in user cannot read tokens |
+| 18–19 | AI view excludes Garmin rows and still respects ownership |
+| 20–24 | AI export needs consent; exports listing Garmin or Strava are rejected; the app cannot unblock a source |
+| 25 | RPE outside 1–10 rejected |
+| 26–27 | Deleting a plan unlinks but keeps its activity |
+| 28 | Deleting a user removes all their data |
 
-**Not yet tested on a real Supabase project.** Do that at TASKS.md step 1.7.
+**Not yet run on a real Supabase project.** That is TASKS 1.7.
 
-## 4. Integrations (Phases 3–4) — findings as of 2026-12-14
+## 4. Integrations — findings as of 2026-12-14
 
-**Garmin.** Garmin now offers a Personal API key for individual athletes: generated from Garmin Connect account settings, with no application step reported. It is pull-only. It provides activity summaries as JSON and full FIT files, plus health summaries as JSON. Reported gaps: Garmin's calculated VO2 max, recovery time and performance condition are missing from FIT files delivered by the API. **Not yet confirmed:** rate limits, historical backfill depth, whether sleep/HRV/resting HR are included, and any terms on AI processing. Phase 3 does not start until those are confirmed on developer.garmin.com.
+**Garmin (official Personal API).** Individual users create a key on Garmin Connect Web (expiry 30 days to 1 year, shown once). Server code POSTs it to `https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token` with `Authorization: ApiKey <key>` and gets an access token valid for 24 hours (no refresh tokens). Deleting the key revokes all its tokens. Garmin's public pages say nothing about AI processing and do not list endpoints, history depth or rate limits. **Those are TASKS 0.5, tracked in `docs/GARMIN_VERIFICATION.md`.** Implementation stays in Phase 3.
 
 The community `garmin_mcp` route (unofficial login) is **not** used. It got this account's IP rate-limited and blocked by Cloudflare in August 2026, and the spec forbids collecting the Garmin password.
 
-**Strava.** The API policy (§5.3) forbids putting Strava data into an AI context window "in any form", including derived and aggregated forms. §5.5 forbids storing Strava data or anything derived from it in a persistent index. The only exception (§3.5) is the official Strava MCP, for personal use, for Strava subscribers. **Decision:** the app does not ingest Strava data at all in Phases 1–4. Garmin is the activity source. The `'strava'` value exists in the schema only so the decision can be revisited without a migration.
+**Strava.** The API policy (§5.3) forbids putting Strava data into an AI context window "in any form", including derived and aggregated forms. §5.5 forbids storing Strava data or anything derived from it in a persistent index. The only exception (§3.5) is the official Strava MCP for subscribers' personal use. **Decision:** the app does not ingest Strava data. `'strava'` exists in the schema only so the decision can be revisited.
+
+## 4a. Manual coaching loop (Phase 2)
+
+Until a paid AI API is wired in, coaching happens by copy-paste:
+
+1. **Generate Coaching Report** builds text + JSON (COACHING_SPEC §10) from the `ai_eligible_*` views only, after the consent check, and logs an `ai_export` row.
+2. Gareth pastes it into ChatGPT.
+3. ChatGPT replies with proposal JSON. Gareth pastes it back; the app validates it and stores each item as a **pending** proposal.
+4. Gareth approves, edits or rejects each one. Only approved ones reach the calendar.
+
+The same restrictions apply to step 1 as to automated prompts. The export is an AI data flow even though a human carries it.
 
 ## 5. Security checklist (Phase 1 relevant)
 
+- The Garmin Personal API key is a password-equivalent. Keep it in a password manager and, from Phase 3, in `.env.local` / Vercel env as `GARMIN_PERSONAL_API_KEY` (never `NEXT_PUBLIC_`). A key that has been pasted anywhere else must be deleted and replaced.
 - Repo is **public** today. Make it private before any code with env handling lands. A public repo is one wrong `git add` away from publishing tokens or a health-data export.
 - `.env.local` is gitignored. `.env.example` lists names only.
 - Only the **publishable** Supabase key reaches the browser. The **secret** (service-role) key is not needed in Phase 1 at all, so it never goes into `.env.local` yet.

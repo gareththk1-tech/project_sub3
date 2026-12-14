@@ -11,12 +11,14 @@ Honest status. Nothing below is "done" until its check in [TASKS.md](TASKS.md) h
 | Area | Status |
 |---|---|
 | Specification, plan, schema | ✅ Written (2026-12-14) |
-| Database schema | 🧪 Tested on local Postgres · ⬜ not yet on Supabase |
+| Database schema | 🧪 28/28 security checks pass on local Postgres · ⬜ not yet on Supabase |
+| Garmin access verification | ⬜ Phase 0 (TASKS 0.5) |
 | Next.js app | ⬜ Not started |
 | Sign-in | ⬜ Not started |
 | Manual workout logging + calendar | ⬜ Not started |
 | Progress charts | ⬜ Phase 2 |
-| Garmin sync | ⬜ Phase 3 — access terms not yet confirmed |
+| Garmin sync | ⬜ Phase 3, after verification |
+| Coaching report for ChatGPT | ⬜ Phase 2 |
 | Strava | ⛔ Not ingested — Strava API policy restricts AI use (see PROJECT_SPEC §7) |
 | AI coach | ⬜ Phase 4 |
 
@@ -31,6 +33,7 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Supabase (Postgres + Auth,
 | File | Purpose | Who updates it |
 |---|---|---|
 | [PROJECT_SPEC.md](PROJECT_SPEC.md) | What we're building and why. Source of truth. | Gareth; amendments dated and signed |
+| [COACHING_SPEC.md](COACHING_SPEC.md) | Coaching inputs, rules, safeguards, report format | ChatGPT (rules) + Claude (data) |
 | [TASKS.md](TASKS.md) | Step-by-step work list with a check per step | Whoever finishes a step |
 | [CHANGELOG.md](CHANGELOG.md) | What changed, when | Whoever ships the change |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Folder structure, schema rationale, integration findings | Claude |
@@ -45,6 +48,7 @@ Not runnable yet — the app hasn't been scaffolded. Follow [TASKS.md](TASKS.md)
 ## Security rules
 
 - Never commit `.env.local`, FIT files, or training exports (`.gitignore` blocks them; don't override it).
+- Never paste an API key, password or token into a chat (with Claude, ChatGPT or anyone). If it happens, delete and replace the key.
 - The Supabase **secret** key never goes in frontend code or in Phase 1 at all.
 - Personal health details live in the database, not in this repository.
 - This repo should be **private**.
