@@ -9,7 +9,7 @@ How we work: one step at a time. Claude explains the step, Gareth does it and re
 
 ## Phase 0 — Before any code
 
-- [ ] **0.1 Replace the exposed Garmin key (G).** The first key was pasted into a chat on 2026-12-14, so treat it as leaked. Delete it on Garmin Connect Web → Personal API Key page, create a new one, and save the new one **only** in a password manager.
+- [x] **0.1 Replace the exposed Garmin key (G).** ✅ Confirmed by Gareth 2026-12-24. The first key was pasted into a chat on 2026-12-14, so treat it as leaked. Delete it on Garmin Connect Web → Personal API Key page, create a new one, and save the new one **only** in a password manager.
   *Check:* the old key no longer appears in the key list; the new key is saved in the password manager and nowhere else.
 - [ ] **0.2 Export prototype data (G).** Open `project-sub3-v2.html` in the browser you've been using → *Export training JSON* → save `sub3-training.json` **outside** the repo folder.
   *Check:* the file opens and contains your activities.
